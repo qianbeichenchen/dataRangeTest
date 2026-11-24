@@ -1,0 +1,11 @@
+node_modules/
+/public/main.js
+/public/iframe.js
+/src/client/*.d.ts
+docs.db
+docs.db-journal
+docs.db-wal
+docs.db-shm
+*.log
+.env
+.env.*

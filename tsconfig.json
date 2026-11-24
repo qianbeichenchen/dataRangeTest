@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "target": "es2017",
+    "module": "commonjs",
+    "declaration": true,
+    "esModuleInterop": true,
+    "strict": true,
+    // TODO remove it
+    "strictNullChecks": false,
+    "noImplicitAny": false,
+    "types" : ["node"]
+  }
+}

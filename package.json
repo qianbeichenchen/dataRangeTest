@@ -1,0 +1,58 @@
+{
+  "name": "quick-start",
+  "version": "19.2.0",
+  "main": "index.js",
+  "scripts": {
+    "start": "webpack --mode development",
+    "start-server": "node ./src/server/app.mjs"
+  },
+  "dependencies": {
+    "express": "4.18.2",
+    "sqlite3": "6.0.1",
+    "@grapecity-software/spread-sheets": "19.2.0",
+    "@grapecity-software/spread-sheets-resources-zh": "19.2.0",
+    "@grapecity-software/spread-sheets-collaboration-addon": "19.2.0",
+    "@grapecity-software/spread-sheets-io": "19.2.0",
+    "@grapecity-software/spread-sheets-barcode": "19.2.0",
+    "@grapecity-software/spread-sheets-shapes": "19.2.0",
+    "@grapecity-software/spread-sheets-charts": "19.2.0",
+    "@grapecity-software/spread-sheets-print": "19.2.0",
+    "@grapecity-software/spread-sheets-pdf": "19.2.0",
+    "@grapecity-software/spread-sheets-slicers": "19.2.0",
+    "@grapecity-software/spread-sheets-pivot-addon": "19.2.0",
+    "@grapecity-software/spread-sheets-tablesheet": "19.2.0",
+    "@grapecity-software/spread-sheets-languagepackages": "19.2.0",
+    "@grapecity-software/spread-sheets-reportsheet-addon": "19.2.0",
+    "@grapecity-software/spread-sheets-formula-panel": "19.2.0",
+    "@grapecity-software/spread-sheets-datacharts-addon": "19.2.0",
+    "@grapecity-software/spread-sheets-designer-resources-cn": "19.2.0",
+    "@grapecity-software/spread-sheets-designer": "19.2.0",
+    "@grapecity-software/spread-sheets-collaboration-client": "19.2.0",
+    "@grapecity-software/spread-sheets-collaboration": "19.2.0",
+    "@grapecity-software/js-collaboration": "19.2.0",
+    "@grapecity-software/js-collaboration-client": "19.2.0",
+    "@grapecity-software/js-collaboration-ot": "19.2.0",
+    "@grapecity-software/js-collaboration-ot-client": "19.2.0",
+    "@grapecity-software/js-collaboration-ot-postgres": "19.2.0",
+    "@grapecity-software/js-collaboration-ot-sqlite": "19.2.0",
+    "@grapecity-software/js-collaboration-presence": "19.2.0",
+    "@grapecity-software/js-collaboration-presence-client": "19.2.0"
+  },
+  "devDependencies": {
+    "@types/express": "4.17.21",
+    "@typescript-eslint/eslint-plugin": "7.3.1",
+    "@typescript-eslint/parser": "7.3.1",
+    "concurrently": "9.0.1",
+    "css-loader": "7.1.2",
+    "eslint": "8.57.0",
+    "style-loader": "4.0.0",
+    "ts-loader": "9.5.1",
+    "ts-node": "10.9.2",
+    "typescript": "5.3.3",
+    "webpack": "5.75.0",
+    "webpack-cli": "5.0.1"
+  },
+  "engines": {
+    "node": ">=20.17.0"
+  }
+}

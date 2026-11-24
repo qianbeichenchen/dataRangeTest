@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Spread Iframe</title>
+    <script src="./iframe.js" defer></script>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+        }
+        #user-presence {
+            height: 27px;
+            display: flex;
+            direction: rtl;
+            padding: 3px 5px 0 0;
+        }
+        #spread-host {
+            width: 100%;
+            height: calc(100% - 30px);
+        }
+        .presence-item {
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            background-color: #007bff;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            font-size: 16px;
+            margin-left: 4px;
+            transition: width 0.7s ease;
+            white-space: nowrap;
+        }
+    </style>
+</head>
+<body>
+    <div id="user-presence"></div>
+    <div id="spread-host"></div>
+</body>
+</html>
