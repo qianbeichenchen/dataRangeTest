@@ -35,6 +35,8 @@ import {
     IUser
 } from './message-protocol';
 
+import { initializeDataRange, registerDataRangeProvider } from './data-range-provider';
+
 // switch culture
 GC.Spread.Common.CultureManager.culture('zh-cn');
 
@@ -146,6 +148,7 @@ async function createSpread(user: IUser, roomId: string) {
     designer.setConfig(config);
 
     const workbook = designer.getWorkbook() as any;
+    registerDataRangeProvider(workbook);
     const conn = new Client().connect(roomId);
     const doc = new OT.SharedDoc<any, IChangeSet>(conn);
     const presence = new Presence<IPresence>(conn);
@@ -154,38 +157,30 @@ async function createSpread(user: IUser, roomId: string) {
 
     await doc.fetch();
     if (!doc.type) {
-        class CustomDataProvider {
-            // Values
-            dataSource = [
-                ["ID", "Name", "Age"],
-                ["1", "Mike", "18"],
-                ["2", "Joe", "19"],
-                ["3", "Nick", "30"],
-                ["4", "Sam", "26"]
-            ]
-            getValue(row, col) {
-                return this.dataSource[row][col];
-            }
-            setValue(row, col, value) {
-                this.dataSource[row][col] = value;
-                return true;
-            }
-        }
-        let sheet = workbook.getActiveSheet();
-        sheet.dataRanges.add(
-            "DataRangeName",
-            new CustomDataProvider(),
-            new GC.Spread.Sheets.Range(2, 2, 4, 4)
-        );
+        await initializeDataRange(workbook);
         workbook.getActiveSheet().setValue(0, 0, 'This is a collaborative spreadsheet. Start editing!');
-        await doc.create(
-            workbook.collaboration.toSnapshot(),
-            type.uri,
-            {}
-        )
+        try {
+            await doc.create(workbook.collaboration.toSnapshot(), type.uri, {});
+        } catch (error) {
+            // 多个 iframe 同时进入新房间时，只有一个客户端能创建文档。
+            if ((error as { code?: number }).code !== Number(OT.OTError.CODES.ERR_DOC_ALREADY_CREATED)) {
+                throw error;
+            }
+            await doc.fetch();
+        }
     }
 
     await bind(workbook, doc);
+    // bind 会从快照重建 DataManager；重新获取表和视图，兼容已有房间。
+    await initializeDataRange(workbook);
+    // 让 DataManager 的异步回放先完成，再刷新自定义区域的显示。
+    doc.on('op', () => {
+        setTimeout(() => {
+            for (let i = 0; i < workbook.getSheetCount(); i++) {
+                workbook.getSheet(i).dataRanges.all().forEach(range => range.repaint());
+            }
+        }, 0);
+    });
     await bindPresence(workbook, presence, user, {
         onPresencesUpdate: (presences) => {
             renderPresences(presences);
@@ -226,7 +221,7 @@ window.addEventListener('message', (event) => {
     switch (message.type) {
 
         case MessageType.CREATE_SPREAD:
-            createSpread((message as ICreateSpreadMessage).payload.user, (message as ICreateSpreadMessage).payload.roomId);
+            createSpread((message as ICreateSpreadMessage).payload.user, (message as ICreateSpreadMessage).payload.roomId).catch(console.error);
             break;
 
         case MessageType.DESTROY_SPREAD:
