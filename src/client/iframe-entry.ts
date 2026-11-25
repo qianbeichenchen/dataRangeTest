@@ -173,13 +173,22 @@ async function createSpread(user: IUser, roomId: string) {
     await bind(workbook, doc);
     // bind 会从快照重建 DataManager；重新获取表和视图，兼容已有房间。
     await initializeDataRange(workbook);
-    // 让 DataManager 的异步回放先完成，再刷新自定义区域的显示。
-    doc.on('op', () => {
-        setTimeout(() => {
+    // DataManager 的远端记录已回放，但 View 可能仍缓存旧值；仅 repaint 不足以更新。
+    // 串行刷新，避免连续编辑触发的多次 fetch 相互交错。
+    let refreshDataRange = Promise.resolve();
+    doc.on('op', (changeSet, source) => {
+        if (source === doc.connection.id ||
+            !changeSet.ops.some(op => (op as { module?: string }).module === 'dataManager')) return;
+
+        refreshDataRange = refreshDataRange.then(async () => {
+            const table = workbook.dataManager().tables.dataRangePeople;
+            const view = table?.views.dataRangePeopleView;
+            if (!view) return;
+            await view.fetch(true);
             for (let i = 0; i < workbook.getSheetCount(); i++) {
                 workbook.getSheet(i).dataRanges.all().forEach(range => range.repaint());
             }
-        }, 0);
+        }).catch(error => console.error('DataRange 远端数据刷新失败:', error));
     });
     await bindPresence(workbook, presence, user, {
         onPresencesUpdate: (presences) => {
