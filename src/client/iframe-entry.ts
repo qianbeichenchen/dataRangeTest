@@ -162,11 +162,16 @@ async function createSpread(user: IUser, roomId: string) {
         try {
             await doc.create(workbook.collaboration.toSnapshot(), type.uri, {});
         } catch (error) {
-            // 多个 iframe 同时进入新房间时，只有一个客户端能创建文档。
             if ((error as { code?: number }).code !== Number(OT.OTError.CODES.ERR_DOC_ALREADY_CREATED)) {
                 throw error;
             }
-            await doc.fetch();
+        }
+
+        // 并发创建时，本地可能仍保有为 create 生成的表 ID。
+        // 清除本地创建状态，再按服务端保存的快照绑定工作簿。
+        await doc.hardRollback();
+        if (!doc.type || !doc.data || !doc.version) {
+            throw new Error(`未能加载房间 ${roomId} 的服务端快照`);
         }
     }
 
