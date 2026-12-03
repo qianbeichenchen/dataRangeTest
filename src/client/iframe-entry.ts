@@ -22,7 +22,7 @@ import "@grapecity-software/spread-sheets-resources-zh";
 import { Client, Connection } from "@grapecity-software/js-collaboration-client";
 import * as OT from "@grapecity-software/js-collaboration-ot-client";
 import { Presence } from "@grapecity-software/js-collaboration-presence-client";
-import { bind, bindPresence, IChangeSet, IPresence, type } from "@grapecity-software/spread-sheets-collaboration-client";
+import { bind, bindPresence, IChangeSet, IPresence, OpType, type } from "@grapecity-software/spread-sheets-collaboration-client";
 import { SharedDoc } from "@grapecity-software/js-collaboration-ot-client";
 
 // add license
@@ -35,7 +35,12 @@ import {
     IUser
 } from './message-protocol';
 
-import { initializeDataRange, registerDataRangeProvider } from './data-range-provider';
+import {
+    initializeDataRange,
+    preserveDataRangeValues,
+    refreshPeopleDataRange,
+    registerDataRangeProvider
+} from './data-range-provider';
 
 // switch culture
 GC.Spread.Common.CultureManager.culture('zh-cn');
@@ -107,7 +112,25 @@ function createConfig(GC: any) {
 
     delete config.fileMenu;
     disableSchemaCommands(config, GC);
+    preserveValuesForDesignerClearCommands(config);
     return config;
+}
+
+function preserveValuesForDesignerClearCommands(config: any) {
+    const { CommandNames, getCommand } = GCD.Spread.Sheets.Designer;
+    // 19.2.0 的 onClear 未区分清除内容、格式及批注。
+    for (const name of [CommandNames.ClearFormat, CommandNames.ClearComments]) {
+        const command = getCommand(name);
+        if (!command?.execute) continue;
+        config.commandMap[name] = {
+            ...command,
+            execute: function (context, propertyName, args) {
+                return preserveDataRangeValues(context.Spread, () =>
+                    command.execute.call(this, context, propertyName, args)
+                );
+            }
+        };
+    }
 }
 
 function disableSchemaCommands(config: any, designerNS: any) {
@@ -182,18 +205,16 @@ async function createSpread(user: IUser, roomId: string) {
     // 串行刷新，避免连续编辑触发的多次 fetch 相互交错。
     let refreshDataRange = Promise.resolve();
     doc.on('op', (changeSet, source) => {
-        if (source === doc.connection.id ||
-            !changeSet.ops.some(op => (op as { module?: string }).module === 'dataManager')) return;
+        const isLocal = source === doc.connection.id;
+        const needsRefresh = changeSet.ops.some(op =>
+            op.type === OpType.insertLocalRecord || op.type === OpType.removeLocalRecord ||
+            (!isLocal && (op as { module?: string }).module === 'dataManager')
+        );
+        if (!needsRefresh) return;
 
-        refreshDataRange = refreshDataRange.then(async () => {
-            const table = workbook.dataManager().tables.dataRangePeople;
-            const view = table?.views.dataRangePeopleView;
-            if (!view) return;
-            await view.fetch(true);
-            for (let i = 0; i < workbook.getSheetCount(); i++) {
-                workbook.getSheet(i).dataRanges.all().forEach(range => range.repaint());
-            }
-        }).catch(error => console.error('DataRange 远端数据刷新失败:', error));
+        // 本地记录增删的撤销和重做也通过协同 op 回放。
+        refreshDataRange = refreshDataRange.then(() => refreshPeopleDataRange(workbook))
+            .catch(error => console.error('DataRange 数据刷新失败:', error));
     });
     await bindPresence(workbook, presence, user, {
         onPresencesUpdate: (presences) => {

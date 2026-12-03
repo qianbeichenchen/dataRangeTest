@@ -3,6 +3,50 @@ import * as GC from '@grapecity-software/spread-sheets';
 const fields = ['ID', 'Name', 'Age'];
 export const peopleTableName = 'dataRangePeople';
 const peopleViewName = 'dataRangePeopleView';
+const rangeName = 'DataRangeName';
+const headerStyle = new GC.Spread.Sheets.Style('#234D78', '#FFFFFF');
+headerStyle.fontWeight = 'bold';
+const oddRowStyle = new GC.Spread.Sheets.Style('#F3F8FE');
+const evenRowStyle = new GC.Spread.Sheets.Style('#E3EFFB');
+const workbooksPreservingValues = new WeakSet<GC.Spread.Sheets.Workbook>();
+
+export function preserveDataRangeValues<T>(workbook: GC.Spread.Sheets.Workbook, execute: () => T): T {
+    if (workbooksPreservingValues.has(workbook)) return execute();
+    workbooksPreservingValues.add(workbook);
+    try {
+        return execute();
+    } finally {
+        workbooksPreservingValues.delete(workbook);
+    }
+}
+
+// 19.2.0 本地 View 的行操作由运行时提供，尚未列在 View 声明中。
+type LocalPeopleView = GC.Data.View & {
+    insertItem(index: number, item: Record<string, null>, onSuccess: () => void): void;
+    saveItem(index: number): void;
+    removeItem(index: number, count: number): void;
+};
+
+function resizeDataRange(dataRange: GC.Spread.Sheets.DataRange.DataRange, recordCount: number) {
+    const { row, col, rowCount, colCount } = dataRange.range();
+    // 表为空时留一行，以便通过工作表的插入行命令重新添加记录。
+    const requiredRows = Math.max(1, recordCount) + 1;
+    if (rowCount !== requiredRows) {
+        dataRange.range(new GC.Spread.Sheets.Range(row, col, requiredRows, colCount));
+    } else {
+        dataRange.repaint();
+    }
+}
+
+export async function refreshPeopleDataRange(workbook: GC.Spread.Sheets.Workbook) {
+    const view = workbook.dataManager().tables[peopleTableName]?.views[peopleViewName];
+    if (!view) return;
+    await view.fetch(true);
+    for (let i = 0; i < workbook.getSheetCount(); i++) {
+        const dataRange = workbook.getSheet(i).dataRanges.get(rangeName);
+        if (dataRange) resizeDataRange(dataRange, view.length());
+    }
+}
 
 // DataRange 只负责显示；实际数据始终由当前工作簿的 DataManager 管理。
 export class CustomDataProvider implements GC.Spread.Sheets.DataRange.IDataProvider {
@@ -25,6 +69,11 @@ export class CustomDataProvider implements GC.Spread.Sheets.DataRange.IDataProvi
             this.source = new GC.Spread.Sheets.Bindings.CellBindingSource(view);
         }
         return this.source;
+    }
+
+    getStyle(row: number) {
+        if (row === 0) return headerStyle;
+        return row % 2 === 1 ? oddRowStyle : evenRowStyle;
     }
 
     getValue(row: number, col: number) {
@@ -53,6 +102,33 @@ export class CustomDataProvider implements GC.Spread.Sheets.DataRange.IDataProvi
 
     undo(change: { row: number; col: number; oldValue: unknown }) {
         this.setValue(change.row, change.col, change.oldValue);
+    }
+
+    onClear(row: number, col: number, rowCount: number, colCount: number, changes: any[]) {
+        if (workbooksPreservingValues.has(this.workbook)) return false;
+        for (let r = Math.max(1, row); r < row + rowCount; r++) {
+            for (let c = col; c < col + colCount; c++) {
+                this.setValue(r, c, null, changes);
+            }
+        }
+        // 允许同一选区内的普通工作表单元格继续清除。
+        return false;
+    }
+
+    onRowChange(row: number, rowCount: number, changeType: 'add' | 'delete') {
+        if (!this.getSource() || row < 1) return;
+        const view = this.view as LocalPeopleView;
+        const index = row - 1;
+        if (changeType === 'add') {
+            for (let i = 0; i < rowCount; i++) {
+                const position = index + i;
+                view.insertItem(position, { ID: null, Name: null, Age: null }, () => view.saveItem(position));
+            }
+        } else {
+            const count = Math.min(rowCount, view.length() - index);
+            if (count > 0) view.removeItem(index, count);
+        }
+        resizeDataRange(this.host, view.length());
     }
 
     toJSON() {
@@ -92,10 +168,9 @@ export async function initializeDataRange(workbook: GC.Spread.Sheets.Workbook) {
     await view.fetch();
 
     const sheet = workbook.getActiveSheet();
-    if (!sheet.dataRanges.get('DataRangeName')) {
-        sheet.dataRanges.add('DataRangeName', new CustomDataProvider(workbook),
-            new GC.Spread.Sheets.Range(2, 2, view.length() + 1, fields.length));
-    }
-    sheet.dataRanges.get('DataRangeName').repaint();
+    const dataRange = sheet.dataRanges.get(rangeName) ?? sheet.dataRanges.add(
+        rangeName, new CustomDataProvider(workbook), new GC.Spread.Sheets.Range(2, 2, 2, fields.length)
+    );
+    resizeDataRange(dataRange, view.length());
     console.log('DataRange 已连接 DataManager:', peopleTableName, await table.fetch());
 }
