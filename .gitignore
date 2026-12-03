@@ -1,6 +1,7 @@
 node_modules/
 /public/main.js
 /public/iframe.js
+/public/view-api.js
 /src/client/*.d.ts
 docs.db
 docs.db-journal

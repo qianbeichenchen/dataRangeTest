@@ -4,7 +4,8 @@ module.exports = {
     mode: 'development',
     entry: {
         main: './src/client/index',
-        iframe: './src/client/iframe-entry'
+        iframe: './src/client/iframe-entry',
+        'view-api': './app.js'
     },
     module: {
         rules: [
@@ -15,7 +16,14 @@ module.exports = {
             },
             {
                 test: /\.css$/i,
-                use: ["style-loader", "css-loader"],
+                use: [
+                    'style-loader',
+                    {
+                        loader: 'css-loader',
+                        // 保留厂商样式的内嵌图片，避免把大量 data URL 展开成 JS 拼接表达式。
+                        options: { url: { filter: url => !url.startsWith('data:') } }
+                    }
+                ],
             },
         ],
     },

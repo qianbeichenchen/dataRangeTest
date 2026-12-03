@@ -1,28 +1,28 @@
-// 在项目根目录执行 npm exec -- webpack --entry-reset --entry ./app.js --output-filename view-api.js。
-// 在同源 HTML 中以 defer 加载生成的 view-api.js，再用项目的协同服务打开页面。
 import '@grapecity-software/spread-sheets/styles/gc.spread.sheets.excel2013white.css';
 import * as GC from '@grapecity-software/spread-sheets';
 import '@grapecity-software/spread-sheets-tablesheet';
 import '@grapecity-software/spread-sheets-collaboration-addon';
 import { Client } from '@grapecity-software/js-collaboration-client';
-import { SharedDoc, TypesManager } from '@grapecity-software/js-collaboration-ot-client';
+import { OTError, SharedDoc, TypesManager } from '@grapecity-software/js-collaboration-ot-client';
 import { bind, OpType, type } from '@grapecity-software/spread-sheets-collaboration-client';
 
-const { Workbook, Range, Style } = GC.Spread.Sheets;
+const { Events, Range, Style, Workbook } = GC.Spread.Sheets;
 const fields = ['ID', 'Name', 'Age'];
 const tableName = 'dataRangePeople';
 const viewName = 'dataRangePeopleView';
+const rangeName = 'DataRangeName';
+const startRow = 2;
+const startCol = 2;
 const headerStyle = new Style('#234D78', '#FFFFFF');
 headerStyle.fontWeight = 'bold';
-const rowStyle = new Style('#F3F8FE');
+const oddRowStyle = new Style('#F3F8FE');
+const evenRowStyle = new Style('#E3EFFB');
+const recordOpTypes = new Set([OpType.updateLocalRecord, OpType.insertLocalRecord, OpType.removeLocalRecord]);
 
 TypesManager.register(type);
 
-async function connectWorkbook(host, room) {
-    const workbook = new Workbook(host);
-    const doc = new SharedDoc(new Client().connect(room));
+async function bindRoom(workbook, doc) {
     await doc.fetch();
-
     if (!doc.type) {
         const table = workbook.dataManager().addTable(tableName, {
             data: [
@@ -33,26 +33,74 @@ async function connectWorkbook(host, room) {
             ]
         });
         await table.addView(viewName, fields).fetch();
-        await doc.create(workbook.collaboration.toSnapshot(), type.uri, {});
+        try {
+            await doc.create(workbook.collaboration.toSnapshot(), type.uri, {});
+        } catch (error) {
+            if (error.code !== Number(OTError.CODES.ERR_DOC_ALREADY_CREATED)) throw error;
+        }
         await doc.hardRollback();
     }
-
     await bind(workbook, doc);
-    const view = workbook.dataManager().tables[tableName].views[viewName];
-    await view.fetch();
-    return { workbook, doc, view };
 }
 
-async function mountClient(host, saveButton, room, user) {
-    const { workbook, doc, view } = await connectWorkbook(host, room);
-    const editedRows = new Set();
-    const dataRange = workbook.getActiveSheet().dataRanges.add('DataRangeName', {
+async function mountClient(panel, room, user) {
+    const host = panel.querySelector('.workbook');
+    const status = panel.querySelector('.status');
+    const count = panel.querySelector('.record-count');
+    const addButton = panel.querySelector('.add-record');
+    const deleteButton = panel.querySelector('.delete-record');
+    const workbook = new Workbook(host);
+    const connection = new Client().connect(room);
+    const doc = new SharedDoc(connection);
+    let sheet;
+    let view;
+    let dataRange;
+    let refresh = Promise.resolve();
+
+    function selectedRecordIndex() {
+        const row = sheet.getActiveRowIndex() - startRow - 1;
+        const col = sheet.getActiveColumnIndex() - startCol;
+        const rowSelected = sheet.getSelections().some(selection => selection.col === -1 && selection.row >= 0);
+        return row >= 0 && row < view.length() && (rowSelected || (col >= 0 && col < fields.length)) ? row : -1;
+    }
+
+    function updateActions() {
+        addButton.disabled = !connection.connected || !view;
+        deleteButton.disabled = addButton.disabled || selectedRecordIndex() < 0;
+    }
+
+    function showStatus(state, message) {
+        status.dataset.state = state;
+        status.textContent = message;
+        updateActions();
+    }
+
+    function updateRange() {
+        const recordCount = view.length();
+        if (dataRange.range().rowCount !== recordCount + 1) {
+            dataRange.range(new Range(startRow, startCol, recordCount + 1, fields.length));
+        } else {
+            dataRange.repaint();
+        }
+        count.textContent = `${recordCount} 条记录`;
+        updateActions();
+    }
+
+    function focusRecord(index) {
+        sheet.setActiveCell(startRow + index + 1, startCol + 1);
+        updateActions();
+        workbook.focus();
+    }
+
+    const provider = {
         getStyle(row) {
-            return row === 0 ? headerStyle : rowStyle;
+            if (row === 0) return headerStyle;
+            return row % 2 === 1 ? oddRowStyle : evenRowStyle;
         },
         getValue(row, col) {
             const field = fields[col];
-            return row === 0 ? fields[col] : (view.getRowData(row - 1)?.[field] ?? null);
+            if (row === 0) return field;
+            return view.getRowData(row - 1)?.[field] ?? null;
         },
         setValue(row, col, value) {
             const index = row - 1;
@@ -61,58 +109,91 @@ async function mountClient(host, saveButton, room, user) {
             const data = { ...view.getRowData(index) };
             if (Object.is(data[field], value)) return true;
             data[field] = value;
-            // A 单独调用 updateItem，B 紧接着调用 saveItem，作为对照。
             view.updateItem(index, data);
-            console.log('[View updateItem]', user, index, field, value);
-            if (saveButton) {
-                editedRows.add(index);
-                saveButton.disabled = false;
-            } else {
-                view.saveItem(index);
-            }
-            dataRange.repaint();
+            this.host.repaint();
             return true;
+        },
+        onClear(row, col, rowCount, colCount) {
+            for (let r = Math.max(1, row); r < row + rowCount; r++) {
+                for (let c = col; c < col + colCount; c++) {
+                    this.setValue(r, c, null);
+                }
+            }
+            return false;
         }
-    }, new Range(2, 2, view.length() + 1, fields.length));
+    };
 
-    saveButton?.addEventListener('click', () => {
-        for (const index of editedRows) view.saveItem(index);
-        editedRows.clear();
-        saveButton.disabled = true;
+    async function loadRange() {
+        const nextView = workbook.dataManager().tables[tableName].views[viewName];
+        await nextView.fetch(true);
+        const nextSheet = workbook.getActiveSheet();
+        if (sheet !== nextSheet) {
+            sheet?.unbind(Events.SelectionChanged, updateActions);
+            sheet = nextSheet;
+            sheet.bind(Events.SelectionChanged, updateActions);
+        }
+        view = nextView;
+        dataRange = sheet.dataRanges.get(rangeName) ?? sheet.dataRanges.add(
+            rangeName, provider, new Range(startRow, startCol, view.length() + 1, fields.length)
+        );
+        updateRange();
+    }
+
+    function queueRefresh() {
+        refresh = refresh.then(loadRange).catch(error => {
+            console.error('View 数据刷新失败', user, error);
+        });
+    }
+
+    try {
+        connection.on('disconnect', () => showStatus('offline', '连接中断'));
+        connection.on('reconnectAttempts', () => showStatus('loading', '正在重连'));
+        connection.on('reconnect', () => {
+            if (view) showStatus('ready', '已连接');
+        });
+        await bindRoom(workbook, doc);
+        await loadRange();
+        showStatus(connection.connected ? 'ready' : 'offline', connection.connected ? '已连接' : '连接中断');
+    } catch (error) {
+        connection.close();
+        showStatus('error', '连接失败');
+        console.error('View 协同初始化失败', user, error);
+        return;
+    }
+
+    addButton.addEventListener('click', () => {
+        const index = view.length();
+        view.insertItem(index, { ID: null, Name: null, Age: null });
+        updateRange();
+        focusRecord(index);
     });
 
-    let refresh = Promise.resolve();
+    deleteButton.addEventListener('click', () => {
+        const index = selectedRecordIndex();
+        if (index < 0) return;
+        view.removeItem(index, 1);
+        updateRange();
+        focusRecord(Math.min(index, view.length() - 1));
+    });
+
     doc.on('op', (changeSet, source) => {
-        const updates = changeSet.ops.filter(op => op.type === OpType.updateLocalRecord);
-        if (updates.length === 0) return;
-        const isLocal = source === doc.connection.id;
-        console.log('[View 协同 op]', user, isLocal ? '本地' : '远端', updates);
-        if (!isLocal) {
-            refresh = refresh.then(async () => {
-                await view.fetch(true);
-                dataRange.repaint();
-            }).catch(error => console.error('View 刷新失败', error));
-        }
+        const ops = changeSet.ops.filter(op => recordOpTypes.has(op.type));
+        if (ops.length === 0) return;
+        const isLocal = source === connection.id;
+        console.log('[View 协同 op]', user, isLocal ? '本地' : '远端', ops);
+        if (!isLocal || ops.some(op => op.type !== OpType.updateLocalRecord)) queueRefresh();
     });
+    doc.on('hardRollback', queueRefresh);
+    doc.on('restore', queueRefresh);
 }
 
-async function main() {
-    const room = 'view-api-' + (new URLSearchParams(location.search).get('room') || 'demo');
-    const layout = document.createElement('main');
-    layout.style.cssText = 'display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;font:14px system-ui';
-    layout.innerHTML = `
-        <section>
-            <p style="height:26px">客户端 A · 仅 updateItem <button type="button" disabled>调用 saveItem 对照</button></p>
-            <div id="view-api-left" style="height:75vh"></div>
-        </section>
-        <section>
-            <p style="height:26px">客户端 B · updateItem + saveItem</p>
-            <div id="view-api-right" style="height:75vh"></div>
-        </section>
-    `;
-    document.body.append(layout);
-    await mountClient(layout.querySelector('#view-api-left'), layout.querySelector('button'), room, 'A');
-    await mountClient(layout.querySelector('#view-api-right'), null, room, 'B');
+const room = 'view-api-' + (new URLSearchParams(location.search).get('room')?.trim() || 'demo');
+document.querySelector('#room-name').textContent = room;
+const template = document.querySelector('#client-template');
+const clients = document.querySelector('#clients');
+for (const user of ['A', 'B']) {
+    const panel = template.content.firstElementChild.cloneNode(true);
+    panel.querySelector('h2').textContent = `客户端 ${user}`;
+    clients.append(panel);
+    void mountClient(panel, room, user);
 }
-
-main().catch(error => console.error('View 协同示例初始化失败', error));
